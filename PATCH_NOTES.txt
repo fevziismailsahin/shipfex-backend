@@ -1,0 +1,70 @@
+// Patch file - manual updates needed for main.rs
+
+// 1. Update to_public_user function (around line 243):
+fn to_public_user(user: &User) -> PublicUser {
+    PublicUser {
+        id: user.id,
+        tenant_id: user.tenant_id,
+        email: user.email.clone(),
+        role: user.role.clone(),
+        warehouse_id: user.warehouse_id,
+        merchant_id: user.merchant_id,
+    }
+}
+
+// 2. Update fetch_user_by_email (around line 318):
+async fn fetch_user_by_email(pool: &PgPool, email: &str) -> Result<User, ApiError> {
+    sqlx::query_as::<_, User>(
+        "SELECT id, tenant_id, email, password_hash, role::TEXT as role, warehouse_id, merchant_id, created_at FROM users WHERE email = $1"
+    )
+    .bind(email)
+    .fetch_one(pool)
+    .await
+    .map_err(|_| ApiError::Unauthorized("Kullanıcı bulunamadı"))
+}
+
+// 3. Update fetch_user_by_id (around line 328):
+async fn fetch_user_by_id(pool: &PgPool, user_id: Uuid) -> Result<User, ApiError> {
+    sqlx::query_as::<_, User>(
+        "SELECT id, tenant_id, email, password_hash, role::TEXT as role, warehouse_id, merchant_id, created_at FROM users WHERE id = $1"
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|_| ApiError::Unauthorized("Kullanıcı bulunamadı"))
+}
+
+// 4. Update signup function (around line 437):
+    let user = sqlx::query_as::<_, User>(
+        "INSERT INTO users (tenant_id, email, password_hash, role) VALUES ($1, $2, $3, $4::user_role) RETURNING id, tenant_id, email, password_hash, role::TEXT as role, warehouse_id, merchant_id, created_at"
+    )
+
+// 5. Add GET /auth/me endpoint after logout route (around line 397):
+        .route("/auth/logout", post(logout))
+        .route("/auth/me", get(get_current_user))
+
+// 6. Add get_current_user handler function after logout function (around line 524):
+async fn get_current_user(
+    _state: State<AppState>,
+    user: AuthUser,
+) -> ApiResult<PublicUser> {
+    // The AuthUser extractor already validates the JWT
+    // We just need to return the user info from the token
+    Ok(Json(PublicUser {
+        id: user.user_id,
+        tenant_id: user.tenant_id,
+        email: String::new(), // We don't have email in AuthUser, will fetch if needed
+        role: user.role.clone(),
+        warehouse_id: None,
+        merchant_id: None,
+    }))
+}
+
+// Actually, let's make it better - fetch the full user:
+async fn get_current_user(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<PublicUser> {
+    let db_user = fetch_user_by_id(&state.db, user.user_id).await?;
+    Ok(Json(to_public_user(&db_user)))
+}

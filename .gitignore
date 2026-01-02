@@ -1,1 +1,10 @@
-/target
+/target/
+.DS_Store
+
+# Local env files (never commit secrets)
+.env
+.env.*
+!.env.example
+
+# Local backups
+*.backup
